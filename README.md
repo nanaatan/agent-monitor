@@ -120,7 +120,7 @@ File deliverables in a shared store are stored as paths relative to a working fo
 workdir = ~/work/project
 ```
 
-Without it, relative paths are looked up inside the store folder. A deliverable whose file you do not have stays listed with its title, explanation and recorded hash; `record`, `check` and approving it report the missing file instead of guessing.
+`AGENT_MONITOR_WORKDIR=~/work/project` does the same for one shell and wins over the file. Without either, relative paths are looked up inside the store folder. A deliverable whose file you do not have stays listed with its title, explanation and recorded hash; `record`, `check` and approving it report the missing file instead of guessing.
 
 ## Several stores
 

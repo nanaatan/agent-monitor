@@ -2,7 +2,7 @@ use crate::git::{run_git, R};
 use crate::util::fnv;
 use std::path::{Path, PathBuf};
 
-/// The `workdir` of a store, read once per process: it is part of the store's local configuration and does not change while a screen is open.
+/// The `workdir` of a store (`$AGENT_MONITOR_WORKDIR` wins over the `workdir` setting), read once per process: it is part of the store's local configuration and does not change while a screen is open.
 fn workdir_of(root: &Path) -> Option<PathBuf> {
     type Cache = std::sync::Mutex<std::collections::HashMap<PathBuf, Option<PathBuf>>>;
     static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
@@ -11,7 +11,7 @@ fn workdir_of(root: &Path) -> Option<PathBuf> {
     cache
         .entry(root.to_path_buf())
         .or_insert_with(|| {
-            let dir = crate::config::Config::load(root).workdir?;
+            let dir = std::env::var("AGENT_MONITOR_WORKDIR").ok().filter(|d| !d.is_empty()).or_else(|| crate::config::Config::load(root).workdir)?;
             let home = std::env::var("HOME").unwrap_or_default();
             Some(PathBuf::from(dir.strip_prefix("~/").map_or(dir.clone(), |rest| format!("{home}/{rest}"))))
         })
