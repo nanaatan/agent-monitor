@@ -23,11 +23,26 @@ pub enum Page {
     Host(String),
     Deliverable(u32),
     Config,
+    /// Every store the config lists, side by side: counts, what waits for the owner, and a way to open one.
+    Stores,
     ContextPack(u32),
     Provenance,
     TaskHistory(u32),
     AskAct(u32),
     TaskEditor(u32),
+}
+
+/// What the Stores page shows of one store.
+#[derive(Debug, Clone)]
+pub struct StoreSummary {
+    pub name: String,
+    pub root: std::path::PathBuf,
+    pub current: bool,
+    pub total: usize,
+    pub counts: Vec<(Status, usize)>,
+    /// The first tasks that wait for the owner (review or handover), as (id, title).
+    pub waiting: Vec<(u32, String)>,
+    pub error: Option<String>,
 }
 
 impl Page {
@@ -46,6 +61,7 @@ impl Page {
             Page::Host(h) => format!("Host {h}"),
             Page::Deliverable(i) => format!("Deliverables of task {i}"),
             Page::Config => "Config".into(),
+            Page::Stores => "Stores".into(),
             Page::ContextPack(i) => format!("Context pack of task {i}"),
             Page::Provenance => "Provenance".into(),
             Page::Chains => "Chains".into(),
@@ -86,6 +102,8 @@ pub enum Target {
     Disarm(u32),
     /// Accept a proposed task: its proposed mark is removed through the task command.
     Accept(u32),
+    /// Open another store on this screen.
+    Store(std::path::PathBuf),
     Back,
 }
 
@@ -247,7 +265,8 @@ pub fn page_keys(p: &Page) -> Vec<(&'static str, &'static str)> {
         ("wheel PageUp PageDown Ctrl-D Ctrl-U", "scroll the page without moving the pick; a link key brings the view back"),
         ("Enter", "follow the highlighted link"),
         ("Esc", "go back one page"),
-        ("g then a letter", "s sessions, h hosts, e events, d schedule, r chains, m chain map, c config, p provenance, a proposed, i indicator, k task"),
+        ("g then a letter", "s sessions, h hosts, e events, d schedule, r chains, m chain map, c config, p provenance, a proposed, o other stores, w switch store, i indicator, k task"),
+        ("( and )", "switch to the previous or next store, like tmux sessions"),
         ("1  2  n", "Health, Tasks, Needs you"),
         ("/  ;  ?", "search, command line, help"),
         ("q", "quit"),
@@ -742,8 +761,27 @@ impl App {
                 s.push(sec("OPENERS, KEYS, USAGE FEEDS", if other.is_empty() { vec![dim_row("none set")] } else { other }));
                 s.push(sec("GO TO", vec![link_row("Hosts", Target::Go(Page::HostsList)), link_row("Command line", Target::Cmd), link_row("Help", Target::Help)]));
             }
+            Page::Stores => {
+                let all = self.store_summaries();
+                if all.len() < 2 {
+                    s.push(sec("ONE STORE", vec![dim_row("add `store.NAME = path` to agent-monitor.conf to list another store here")]));
+                }
+                for st in &all {
+                    let mut rows = vec![dim_row(st.root.display().to_string())];
+                    if let Some(e) = &st.error {
+                        rows.push(colored_row(Col::Bad, e.clone()));
+                    } else {
+                        let counts: Vec<String> = st.counts.iter().map(|(status, n)| format!("{} {n}", status.display())).collect();
+                        rows.push(primary_row(format!("{} tasks: {}", st.total, counts.join("  "))));
+                        rows.extend(st.waiting.iter().map(|(id, title)| colored_row(Col::Review, format!("{}:{id} {title}", st.name))));
+                    }
+                    rows.push(if st.current { dim_row("open now") } else { link_row("Open this store", Target::Store(st.root.clone())) });
+                    s.push(sec(&st.name, rows));
+                }
+                s.push(nav());
+            }
             Page::ContextPack(id) => {
-                let text = crate::context::context(&self.tasks, *id, crate::context::DEPTH, &self.now, crate::context::BUDGET_TOKENS).map(|b| crate::context::with_signatures(b, &self.tasks, *id, &self.root, crate::context::BUDGET_TOKENS)).unwrap_or_else(|e| e);
+                let text =crate::context::context(&self.tasks, *id, crate::context::DEPTH, &self.now, crate::context::BUDGET_TOKENS).map(|b| crate::context::with_signatures(b, &self.tasks, *id, &self.root, crate::context::BUDGET_TOKENS)).unwrap_or_else(|e| e);
                 let mut rows: Vec<PRow> = text.lines().take(40).map(|x| primary_row(x.to_string())).collect();
                 rows.push(dim_row(format!("about {} tokens of {} allowed", text.len() / 4, crate::context::BUDGET_TOKENS)));
                 s.push(sec("WHAT A FRESH SESSION GETS", rows));
@@ -1212,6 +1250,10 @@ impl App {
             Target::CopyContext(id) => self.copy_context(id),
             Target::Build(id, n, changes) => self.build_view(id, n, changes),
             Target::Menu(m) => self.input = Input::Menu(m),
+            Target::Store(root) => {
+                self.flash(true, format!("opening {}", root.display()));
+                self.switch_to = Some(root);
+            }
             Target::Accept(id) => {
                 let tags: Vec<&str> = tree::find(&self.tasks, id).map(|x| x.tags().into_iter().filter(|g| *g != "proposed").collect()).unwrap_or_default();
                 self.exec(&["update", &id.to_string(), "tags", &tags.join(",")]);
@@ -1311,8 +1353,42 @@ impl App {
         true
     }
 
-    /// g plus a letter: s sessions, h hosts, e event log, d schedule, c config, p provenance, a proposed, i the selected indicator, k the selected task.
+    /// Every store the config lists, read again at most every two seconds; the open one comes from the loaded tasks.
+    pub(super) fn store_summaries(&self) -> Vec<StoreSummary> {
+        if let Some((at, cached)) = &*self.stores_cache.borrow() {
+            if at.elapsed() < std::time::Duration::from_secs(2) {
+                return cached.clone();
+            }
+        }
+        let known = crate::stores::list(&crate::stores::home(&self.root));
+        let summaries: Vec<StoreSummary> = known
+            .iter()
+            .map(|s| {
+                let current = s.root == self.root;
+                let loaded = if current { Ok(self.tasks.clone()) } else { Store::open(&s.root).load_all() };
+                let mut sum = StoreSummary { name: s.name.clone(), root: s.root.clone(), current, total: 0, counts: vec![], waiting: vec![], error: None };
+                match loaded {
+                    Ok(tasks) => {
+                        sum.total = tasks.len();
+                        sum.counts = crate::status::ALL.iter().map(|st| (*st, tasks.iter().filter(|t| t.status().ok() == Some(*st)).count())).filter(|c| c.1 > 0).collect();
+                        let waits = |t: &&Task| matches!(t.status(), Ok(Status::Review | Status::Handover));
+                        sum.waiting = tasks.iter().filter(waits).take(3).map(|t| (t.id(), t.title().to_string())).collect();
+                    }
+                    Err(e) => sum.error = Some(e),
+                }
+                sum
+            })
+            .collect();
+        *self.stores_cache.borrow_mut() = Some((std::time::Instant::now(), summaries.clone()));
+        summaries
+    }
+
+    /// g plus a letter: s sessions, h hosts, e event log, d schedule, c config, p provenance, a proposed, o other stores, w a menu to switch store, i the selected indicator, k the selected task. Outside the chord, `(` and `)` switch to the previous or next store.
     pub(super) fn chord_key(&mut self, k: Key) -> bool {
+        if k == Key::Char('w') {
+            self.input = Input::Menu(Menu::Stores);
+            return true;
+        }
         let page = match k {
             Key::Char('s') => Some(Page::SessionsList),
             Key::Char('h') => Some(Page::HostsList),
@@ -1323,13 +1399,14 @@ impl App {
             Key::Char('r') => Some(Page::Chains),
             Key::Char('m') => Some(Page::ChainIndex),
             Key::Char('a') => Some(Page::Proposed),
+            Key::Char('o') => Some(Page::Stores),
             Key::Char('i') => health::tiles(&self.events, &self.tasks, &health::quota_windows(&self.cfg.usage), &self.now).get(self.hsel).map(|t| Page::Indicator(t.name.into())),
             Key::Char('k') => self.current_task().map(Page::Task),
             _ => None,
         };
         match page {
             Some(p) => self.open_page(p),
-            None => self.flash(false, "g then s sessions, h hosts, e events, d schedule, r chains, m chain map, c config, p provenance, a proposed, i indicator, k task"),
+            None => self.flash(false, "g then s sessions, h hosts, e events, d schedule, r chains, m chain map, c config, p provenance, a proposed, o other stores, w switch store, i indicator, k task"),
         }
         true
     }

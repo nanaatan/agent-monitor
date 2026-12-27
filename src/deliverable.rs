@@ -1,6 +1,32 @@
 use crate::git::{run_git, R};
 use crate::util::fnv;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The `workdir` of a store, read once per process: it is part of the store's local configuration and does not change while a screen is open.
+fn workdir_of(root: &Path) -> Option<PathBuf> {
+    type Cache = std::sync::Mutex<std::collections::HashMap<PathBuf, Option<PathBuf>>>;
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let mut cache = cache.lock().ok()?;
+    cache
+        .entry(root.to_path_buf())
+        .or_insert_with(|| {
+            let dir = crate::config::Config::load(root).workdir?;
+            let home = std::env::var("HOME").unwrap_or_default();
+            Some(PathBuf::from(dir.strip_prefix("~/").map_or(dir.clone(), |rest| format!("{home}/{rest}"))))
+        })
+        .clone()
+}
+
+/// Where a deliverable value is on this machine: an absolute value as it is; a relative one inside the store when the file is there
+/// (a proof run), else under the store's `workdir`, which each machine sets for itself.
+pub fn locate(root: &Path, value: &str) -> PathBuf {
+    let in_store = root.join(value);
+    match workdir_of(root) {
+        Some(dir) if !in_store.exists() => dir.join(value),
+        _ => in_store,
+    }
+}
 
 /// What a deliverable is. One enum, so every `match` on it is exhaustive: a new kind does not compile until each place handles it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,7 +193,7 @@ impl Deliverable {
         type Cache = std::sync::Mutex<std::collections::HashMap<String, (Option<Stamp>, String)>>;
         static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
         let cache = CACHE.get_or_init(Default::default);
-        let file = |rel: &str| root.join(rel);
+        let file = |rel: &str| locate(root, rel);
         let (key, stamp): (String, Option<Stamp>) = match self.kind {
             Kind::Document | Kind::Image | Kind::Data | Kind::Recording | Kind::Command | Kind::Program => {
                 let m = std::fs::metadata(file(&self.value)).map_err(|e| format!("{}: {e}", self.value))?;
@@ -195,19 +221,19 @@ impl Deliverable {
     fn compute_hash(&self, root: &Path) -> R<String> {
         match self.kind {
             Kind::Document | Kind::Image | Kind::Data | Kind::Recording => {
-                let bytes = std::fs::read(root.join(&self.value)).map_err(|e| format!("{}: {e}", self.value))?;
+                let bytes = std::fs::read(locate(root, &self.value)).map_err(|e| format!("{}: {e}", self.value))?;
                 Ok(fnv(&bytes))
             }
             // a program deliverable is a steps file for the owner to follow: numbered steps, each a command, key or click and the result to expect
             Kind::Program => {
-                let text = std::fs::read_to_string(root.join(&self.value)).map_err(|e| format!("{}: {e}", self.value))?;
+                let text = std::fs::read_to_string(locate(root, &self.value)).map_err(|e| format!("{}: {e}", self.value))?;
                 if !text.lines().any(|l| l.trim_start().starts_with("1.")) {
                     return Err(format!("{}: a program deliverable is numbered steps and has no line starting '1.'", self.value));
                 }
                 Ok(fnv(text.as_bytes()))
             }
             Kind::Command => {
-                let text = std::fs::read_to_string(root.join(&self.value)).map_err(|e| format!("{}: {e}", self.value))?;
+                let text = std::fs::read_to_string(locate(root, &self.value)).map_err(|e| format!("{}: {e}", self.value))?;
                 if !text.lines().any(|l| l == "exit: 0") {
                     return Err(format!("{}: the command did not exit 0", self.value));
                 }
@@ -215,7 +241,7 @@ impl Deliverable {
             }
             Kind::Code => {
                 let (repo, r) = self.value.split_once('@').ok_or("code value must be repo@ref")?;
-                run_git(Path::new(repo), &["rev-parse", "--verify", &format!("{r}^{{commit}}")])
+                run_git(&locate(root, repo), &["rev-parse", "--verify", &format!("{r}^{{commit}}")])
             }
             // a link or decision has nothing to check offline (no automatic network check)
             Kind::Link | Kind::Decision => Ok("-".into()),

@@ -22,6 +22,12 @@ pub struct Config {
     pub models: Vec<(String, String)>,
     /// Build command of a document kind by source extension: `kind.EXT = command` with {src}, {out}, {dir}.
     pub kinds: Vec<(String, String)>,
+    /// Folder that relative deliverable values resolve under on this machine: `workdir = ~/work`.
+    pub workdir: Option<String>,
+    /// Other stores by name: `store.NAME = path`.
+    pub stores: Vec<(String, String)>,
+    /// What this store is called in the store list: `store_name = team`.
+    pub name: Option<String>,
 }
 
 impl Config {
@@ -47,6 +53,12 @@ impl Config {
                 if let (Some(ch), None) = (chars.next(), chars.next()) {
                     c.keys.push((ch, v));
                 }
+            } else if let Some(n) = k.strip_prefix("store.") {
+                c.stores.push((n.into(), v));
+            } else if k == "workdir" {
+                c.workdir = Some(v);
+            } else if k == "store_name" {
+                c.name = Some(v);
             } else if k == "label" {
                 c.label = Some(v);
             } else if k == "default_agent" {
@@ -73,8 +85,11 @@ impl Config {
         (ok, errs)
     }
 
+    /// `agent-monitor.conf` (shared through git), then `agent-monitor.local.conf` (this machine only, git-ignored): the local file wins for single
+    /// values and adds its lists after the shared ones.
     pub fn load(root: &Path) -> Config {
-        Config::parse(&std::fs::read_to_string(root.join("agent-monitor.conf")).unwrap_or_default())
+        let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+        Config::parse(&format!("{}\n{}", read("agent-monitor.conf"), read("agent-monitor.local.conf")))
     }
 
     /// The agent to launch: the default, else the first listed, else a demo that only prints the prompt.

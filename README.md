@@ -89,6 +89,24 @@ agent-monitor sync
 
 Tested with two clones of one store on Arch Linux, through a bare repository.
 
+### Where the files are on each machine
+
+File deliverables in a shared store are stored as paths relative to a working folder, and each person says where that folder is on their machine. Put one line in `agent-monitor.local.conf` inside the store folder (it is read after `agent-monitor.conf` and must stay out of git, so add it to the store's `.gitignore`):
+
+```
+workdir = ~/work/project
+```
+
+Without it, relative paths are looked up inside the store folder. A deliverable whose file you do not have stays listed with its title, explanation and recorded hash; `record`, `check` and approving it report the missing file instead of guessing.
+
+## Several stores
+
+Give each store a name in `agent-monitor.conf` (`store_name = main`) and list the others (`store.team = ~/work/team-store`, or in `agent-monitor.local.conf` for this machine only). Then:
+
+- `agent-monitor stores` lists them with their task counts, and `agent-monitor --store team list` (or any command) runs on one of them.
+- On the screen, `g` then `o` opens the Stores page: every store with its counts and the tasks waiting for you; Enter on "Open this store" switches to it. Like tmux sessions, `)` and `(` open the next and previous store, and `g` then `w` opens a numbered menu.
+- `agent-monitor export 12 --to team` copies task 12 and everything under it into the other store, ids kept; `--move` (the owner only) removes the originals and leaves a pointer task. Absolute paths under `--base` (default: the `workdir`) are written relative. A tree that is linked to tasks outside it is refused, and so is an id that already exists in the destination.
+
 ## Make blocked agents visible (the spike)
 
 A permission wait is not written into the agent's transcript, so the queue needs the Claude Code hooks:

@@ -225,6 +225,12 @@ pub struct App {
     pub marked: HashSet<u32>,
     pub overlay: Option<Overlay>,
     pub editor_request: Option<(u32, PathBuf)>,
+    /// A store picked on the Stores page; the terminal loop opens it.
+    pub switch_to: Option<PathBuf>,
+    /// The name of this store, set when several stores are known; the header shows it.
+    pub store_name: Option<String>,
+    /// The Stores page's summary of every store, read at most every two seconds.
+    pub stores_cache: std::cell::RefCell<Option<(std::time::Instant, Vec<pages::StoreSummary>)>>,
     /// the keys of the text editor, from `editor.keys` over the defaults
     pub keymap: crate::textbuf::Keymap,
     pub browse: bool,
@@ -442,6 +448,9 @@ impl App {
             marked: HashSet::new(),
             overlay: None,
             editor_request: None,
+            switch_to: None,
+            store_name: None,
+            stores_cache: Default::default(),
             browse: false,
             tree_tsel: 0,
             bindings: vec![],
@@ -472,7 +481,10 @@ impl App {
         let tasks = Store::open(&root).load_all()?;
         let (events, _) = event::load(&root);
         let colour_errors = crate::palette::init(); // the colour file is read once, here, never by the tests
+        let known = crate::stores::list(&crate::stores::home(&root));
+        let store_name = (known.len() > 1).then(|| known.iter().find(|s| s.root == root).map(|s| s.name.clone())).flatten();
         let mut a = App::from_parts(root, tasks, events, &now_utc(), color);
+        a.store_name = store_name;
         if !colour_errors.is_empty() && a.msg.is_none() {
             a.msg = Some((false, format!("{}; the default colours stay for those lines", colour_errors.join("; "))));
         }
@@ -867,6 +879,10 @@ impl App {
             }
             Input::Menu(m) => {
                 let mut v: Vec<(Col, String)> = m.entries().into_iter().map(|(c, n)| (Col::Primary, format!("{c}  {n}"))).collect();
+                if *m == Menu::Stores {
+                    let here = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+                    v = self.store_list().iter().enumerate().take(9).map(|(i, s)| (Col::Primary, format!("{}  {}{}", i + 1, s.name, if std::fs::canonicalize(&s.root).unwrap_or_else(|_| s.root.clone()) == here { "   (open now)" } else { "" }))).collect();
+                }
                 v.push((Col::Dim, String::new()));
                 v.push((Col::Dim, "press the key to choose, Esc cancels".into()));
                 Some((m.title().to_string(), v))
@@ -914,7 +930,7 @@ impl App {
 
     /// The name at the left of the header, with the store label (for example demo) in yellow when the config sets one.
     fn brand(&self, w: usize) -> Vec<Seg> {
-        match (&self.cfg.label, w >= 60) {
+        match (self.cfg.label.as_ref().or(self.store_name.as_ref()), w >= 60) {
             (Some(l), true) => vec![bold(Col::Primary, " agent monitor "), bold(Col::Warn, format!("[{l}] "))],
             (Some(l), false) => vec![bold(Col::Warn, format!(" [{l}] "))],
             (None, true) => vec![bold(Col::Primary, " agent monitor ")],
@@ -1677,6 +1693,8 @@ impl App {
                 }
             }
             Key::Char('g') => self.chord = true,
+            Key::Char(')') => self.cycle_store(1),
+            Key::Char('(') => self.cycle_store(-1),
             Key::Char('q') => return false,
             Key::Char('?') => self.input = Input::Help,
             Key::Tab => self.cycle_panel(1),
@@ -2106,7 +2124,7 @@ impl App {
                 Err(e) => return self.flash(false, e),
             }
         } else {
-            self.root.join(&d.value).to_string_lossy().to_string()
+            crate::deliverable::locate(&self.root, &d.value).to_string_lossy().to_string()
         };
         let key = if d.kind == crate::deliverable::Kind::Code { path.as_str() } else { d.value.as_str() };
         let Some(cmd) = self.cfg.opener(key).map(String::from) else {
@@ -2176,12 +2194,44 @@ mod tests {
     /// Every page of the design note, built for the test app.
     fn every_page(a: &App) -> Vec<Page> {
         let mut v: Vec<Page> = ["Quota", "Loop", "Progress", "Human wait", "Tool calls", "Outcome", "Context", "Ownership", "Late start", "Schedule"].iter().map(|n| Page::Indicator((*n).into())).collect();
-        v.extend([Page::SessionsList, Page::HostsList, Page::EventLog, Page::Schedule, Page::Proposed, Page::Config, Page::Provenance, Page::Chains, Page::ChainIndex, Page::ChainMap(1)]);
+        v.extend([Page::SessionsList, Page::HostsList, Page::EventLog, Page::Schedule, Page::Proposed, Page::Config, Page::Stores, Page::Provenance, Page::Chains, Page::ChainIndex, Page::ChainMap(1)]);
         v.extend([Page::Session("sess1234".into()), Page::Harness("claude".into()), Page::Host("h".into()), Page::Session("nope".into())]);
         for id in a.tasks.iter().map(|t| t.id()).chain([99]) {
             v.extend([Page::Task(id), Page::Chain(id), Page::Deliverable(id), Page::ContextPack(id), Page::TaskHistory(id), Page::AskAct(id), Page::TaskEditor(id)]);
         }
         v
+    }
+
+    #[test]
+    fn the_stores_page_lists_the_open_store_and_a_picked_store_is_handed_to_the_screen_loop() {
+        let mut a = app(false, false);
+        let rows = a.doc(&Page::Stores);
+        let text: Vec<String> = rows.iter().flat_map(|s| s.rows.iter().map(|r| r.text.clone())).collect();
+        assert!(text.iter().any(|t| t.contains("add `store.NAME = path`")), "a lone store says how to list another: {text:?}");
+        assert!(text.iter().any(|t| t == "open now"), "the open store has no link to itself");
+        let other = PathBuf::from("/somewhere/else");
+        a.follow(pages::Target::Store(other.clone()));
+        assert_eq!(a.switch_to, Some(other), "the loop opens it");
+    }
+
+    #[test]
+    fn brackets_and_the_switch_menu_move_between_stores_like_tmux_sessions() {
+        let home = std::env::temp_dir().join(format!("agent-monitor-switch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("agent-monitor.conf"), "store_name = one\nstore.two = /stores/two\nstore.three = /stores/three\n").unwrap();
+        let mut a = app(false, false);
+        a.root = home;
+        a.key(Key::Char(')'));
+        assert_eq!(a.switch_to.take(), Some(PathBuf::from("/stores/two")), ") is the next store");
+        a.key(Key::Char('('));
+        assert_eq!(a.switch_to.take(), Some(PathBuf::from("/stores/three")), "( from the first store wraps to the last");
+        a.key(Key::Char('g'));
+        a.key(Key::Char('w'));
+        assert!(matches!(a.input, Input::Menu(Menu::Stores)), "g w opens the menu");
+        assert!(a.popup_content().unwrap().1.iter().any(|(_, l)| l.contains("1  one") && l.contains("open now")), "the open store is marked");
+        a.key(Key::Char('2'));
+        assert_eq!(a.switch_to.take(), Some(PathBuf::from("/stores/two")), "the number picks the store");
     }
 
     #[test]

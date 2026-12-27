@@ -10,7 +10,7 @@ use crate::task::{Field, Task};
 use crate::tree;
 use std::path::Path;
 
-const USAGE: &str = "usage: task [--json] search WORDS [--status S] [--who W] [--tags T] [--parent N] [--dir D] [--rank] [--limit N] [--after N] [--all] | rows [--limit N] [--after K] | next [--parent N] | list | tree | show ID | where TITLE | add TITLE --who ai|human (--parent N | --root) --brief TEXT [--after A,B] [--tags a,b] [--effort h:mm] [--deadline D] | update ID KEY VALUE | status ID STATUS [--reason TEXT] | chain add TITLE [--parent CHAIN] | chain list | chain show ID | log ID TEXT | deliverable add ID KIND VALUE --title 'Role: what' --explain 'what|why|look at|does not show|status' | deliverable title ID N 'Role: what' | deliverable explain ID N WHAT WHY LOOK NOT STATUS | deliverable record ID N | deliverable approve ID N | deliverable snapshot ID REPO | proof-run ID REPO COMMAND | context ID [--depth N] [--budget TOKENS] | graph ID | schedule [NOW] | baseline | sign ID N made-by|seen-by [--inputs a,b] | verify ID N | versions FILE | changes FILE N | lineage SESSION|MODEL|PROVIDER | describe ID TEXT | summary ID GOAL DID RESULT CAVEAT SURPRISE DECIDE | undo | history ID | deliverable edit ID N VALUE | deliverable remove ID N | sync | check | emit --agent A --session S [--task N] KIND ARG1 [ARG2] [--detail T] | emit --claude-hook | queue | sessions | spike TRANSCRIPT | hook-config | work ID | do ID VERB ... --expect SEQ | ask ID ask|act|discuss TEXT [--session S] | reply ID TEXT [--session S] | inbox ID | tokens | web [--port N] | (no arguments: the screen)";
+const USAGE: &str = "usage: task [--json] search WORDS [--status S] [--who W] [--tags T] [--parent N] [--dir D] [--rank] [--limit N] [--after N] [--all] | rows [--limit N] [--after K] | next [--parent N] | list | tree | show ID | where TITLE | add TITLE --who ai|human (--parent N | --root) --brief TEXT [--after A,B] [--tags a,b] [--effort h:mm] [--deadline D] | update ID KEY VALUE | status ID STATUS [--reason TEXT] | chain add TITLE [--parent CHAIN] | chain list | chain show ID | log ID TEXT | deliverable add ID KIND VALUE --title 'Role: what' --explain 'what|why|look at|does not show|status' | deliverable title ID N 'Role: what' | deliverable explain ID N WHAT WHY LOOK NOT STATUS | deliverable record ID N | deliverable approve ID N | deliverable snapshot ID REPO | proof-run ID REPO COMMAND | context ID [--depth N] [--budget TOKENS] | graph ID | schedule [NOW] | baseline | sign ID N made-by|seen-by [--inputs a,b] | verify ID N | versions FILE | changes FILE N | lineage SESSION|MODEL|PROVIDER | describe ID TEXT | summary ID GOAL DID RESULT CAVEAT SURPRISE DECIDE | undo | history ID | deliverable edit ID N VALUE | deliverable remove ID N | sync | check | emit --agent A --session S [--task N] KIND ARG1 [ARG2] [--detail T] | emit --claude-hook | queue | sessions | spike TRANSCRIPT | hook-config | work ID | do ID VERB ... --expect SEQ | ask ID ask|act|discuss TEXT [--session S] | reply ID TEXT [--session S] | inbox ID | tokens | web [--port N] | stores | export ID --to STORE|FOLDER [--base FOLDER] [--move] | (any command after --store NAME runs on that store) | (no arguments: the screen)";
 
 crate::word_enum!(
     /// A subcommand of `mon`. The order is the order the screen's command line completes them in: the first 27 complete, the rest are typed in full.
@@ -19,7 +19,7 @@ crate::word_enum!(
         Status => "status", Log => "log", Deliverable => "deliverable", ProofRun => "proof-run", Context => "context", Describe => "describe", Summary => "summary", Undo => "undo",
         History => "history", Sync => "sync", Check => "check", Emit => "emit", Queue => "queue", Sessions => "sessions", Spike => "spike", HookConfig => "hook-config",
         Rows => "rows", Web => "web", Do => "do", Where => "where", Chain => "chain", Tokens => "tokens", Sign => "sign", Verify => "verify", Versions => "versions",
-        Changes => "changes", Lineage => "lineage", Schedule => "schedule", Baseline => "baseline", Graph => "graph",
+        Changes => "changes", Lineage => "lineage", Schedule => "schedule", Baseline => "baseline", Graph => "graph", Stores => "stores", Export => "export",
     }
 );
 
@@ -28,7 +28,7 @@ impl Command {
     fn writes(self) -> bool {
         matches!(
             self,
-            Command::Chain | Command::Add | Command::Update | Command::Status | Command::Log | Command::Deliverable | Command::ProofRun | Command::Sign | Command::Baseline | Command::Describe | Command::Summary | Command::Undo | Command::Sync | Command::Do | Command::Ask | Command::Reply
+            Command::Chain | Command::Add | Command::Update | Command::Status | Command::Log | Command::Deliverable | Command::ProofRun | Command::Sign | Command::Baseline | Command::Describe | Command::Summary | Command::Undo | Command::Sync | Command::Do | Command::Ask | Command::Reply | Command::Export
         )
     }
 
@@ -36,7 +36,7 @@ impl Command {
     pub fn completes(self) -> bool {
         !matches!(
             self,
-            Command::Rows | Command::Web | Command::Do | Command::Where | Command::Chain | Command::Tokens | Command::Sign | Command::Verify | Command::Versions | Command::Changes | Command::Lineage | Command::Schedule | Command::Baseline | Command::Graph
+            Command::Rows | Command::Web | Command::Do | Command::Where | Command::Chain | Command::Tokens | Command::Sign | Command::Verify | Command::Versions | Command::Changes | Command::Lineage | Command::Schedule | Command::Baseline | Command::Graph | Command::Stores | Command::Export
         )
     }
 }
@@ -215,6 +215,9 @@ pub fn run(mut args: Vec<String>, store: &Store, actor: &Actor, now: &str) -> Re
     args.retain(|a| a != "--no-title");
     let [who, parent, tags, effort, deadline, reason, depth, agent, session, host, task, detail, inputs, expect, status, limit, after, budget, dir, brief, title, explain] =
         ["--who", "--parent", "--tags", "--effort", "--deadline", "--reason", "--depth", "--agent", "--session", "--host", "--task", "--detail", "--inputs", "--expect", "--status", "--limit", "--after", "--budget", "--dir", "--brief", "--title", "--explain"].map(|f| flag(&mut args, f));
+    let (to, base) = (flag(&mut args, "--to"), flag(&mut args, "--base"));
+    let moving = args.iter().any(|a| a == "--move");
+    args.retain(|a| a != "--move");
     let a = |i: usize| args.get(i).cloned().ok_or(USAGE.to_string());
     let _lock = if cmd.writes() { Some(store.lock()?) } else { None };
     match cmd {
@@ -433,6 +436,18 @@ pub fn run(mut args: Vec<String>, store: &Store, actor: &Actor, now: &str) -> Re
         Command::Graph => {
             let (all, id) = (store.load_all()?, num(&a(0)?)?);
             graph(&all, id)
+        }
+        Command::Export => {
+            let to = to.ok_or("export needs --to STORE: a name from `mon stores`, or a folder")?;
+            crate::export::run(store, num(&a(0)?)?, &crate::export::Options { to, base, moving }, actor, now)
+        }
+        Command::Stores => {
+            let known = crate::stores::list(&crate::stores::home(&store.root));
+            let lines = known.iter().map(|s| match Store::open(&s.root).load_all() {
+                Ok(tasks) => format!("{} {} {} tasks", s.name, s.root.display(), tasks.len()),
+                Err(e) => format!("{} {} unreadable: {e}", s.name, s.root.display()),
+            });
+            Ok(lines.collect::<Vec<_>>().join("\n"))
         }
         Command::Context => {
             let depth = depth.map(|d| num(&d)).transpose()?.map_or(DEPTH, |d| d as usize);

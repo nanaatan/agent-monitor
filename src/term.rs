@@ -192,7 +192,11 @@ pub fn run(root: std::path::PathBuf) -> Result<(), String> {
         return Err("the screen needs a terminal; use the task command for scripts".into());
     }
     let color = std::env::var_os("NO_COLOR").is_none();
-    let watch = root.clone();
+    let mut watch = root.clone();
+    // the store the screen started on keeps listing the others, whichever one is open
+    if std::env::var_os("AGENT_MONITOR_HOME").is_none() {
+        std::env::set_var("AGENT_MONITOR_HOME", &root);
+    }
     let mut app = App::load(root, color)?;
     let term = Term::enter()?;
     let (tx, rx) = channel();
@@ -253,6 +257,18 @@ pub fn run(root: std::path::PathBuf) -> Result<(), String> {
                         run_editor(&path);
                         term.resume();
                         app.finish_editor(id, &path);
+                    }
+                    if let Some(next) = app.switch_to.take() {
+                        match App::load(next.clone(), color) {
+                            Ok(mut other) => {
+                                other.size = app.size;
+                                app = other;
+                                watch = next;
+                                seen = stamp(&watch);
+                                last = Instant::now();
+                            }
+                            Err(e) => app.msg = Some((false, e)),
+                        }
                     }
                 }
                 if quit {

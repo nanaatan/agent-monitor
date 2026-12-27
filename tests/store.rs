@@ -292,6 +292,58 @@ fn deliverables_the_monitor_makes_or_edits_do_not_lock_the_task() {
 }
 
 #[test]
+fn export_copies_a_tree_with_ids_and_relative_paths_and_a_move_leaves_a_pointer() {
+    use agent_monitor::deliverable::Kind;
+    use agent_monitor::export::{run as export, Options};
+    let s = repo("export_src");
+    let work = fresh("export_work");
+    std::fs::write(work.join("a.md"), "a").unwrap();
+    let o = Actor::Owner;
+    let top = add(&s, &o, "top", None);
+    let kid = add(&s, &o, "kid", Some(top));
+    s.add_explained(&o, kid, Kind::Document, &format!("{}/a.md", work.display()), NOW).unwrap();
+    let options = |to: &Path, moving: bool| Options { to: to.display().to_string(), base: Some(work.display().to_string()), moving };
+
+    let copy = fresh("export_dst").join("new-store");
+    let said = export(&s, top, &options(&copy, false), &o, NOW).unwrap();
+    assert!(said.contains("copied 2 tasks"), "{said}");
+    let copied = Store::open(&copy);
+    assert_eq!(copied.get(kid).unwrap().parent(), Some(top), "ids and links inside the tree are kept");
+    let line = std::fs::read_to_string(copy.join(format!("tasks/{kid:04}.md"))).unwrap();
+    assert!(line.contains("document|a.md|") && !line.contains(&work.display().to_string()), "{line}");
+    assert_eq!(run_git(&copy, &["rev-list", "--count", "HEAD"]).unwrap().trim(), "1");
+    assert!(s.get(kid).is_ok(), "a copy leaves the original");
+    assert!(export(&s, top, &options(&copy, false), &o, NOW).unwrap_err().contains("already has task"));
+    assert!(export(&s, top, &options(&fresh("export_agent").join("x"), true), &agent(top), NOW).is_err(), "an agent may not move");
+
+    export(&s, top, &options(&fresh("export_moved").join("y"), true), &o, NOW).unwrap();
+    assert!(s.get(kid).is_err(), "the children are gone here");
+    assert_eq!(s.get(top).unwrap().status().unwrap().as_str(), "wait", "the top task stays as a pointer");
+}
+
+#[test]
+fn relative_deliverables_resolve_under_the_workdir_of_this_machine() {
+    use agent_monitor::deliverable::Kind;
+    let s = repo("workdir");
+    let work = fresh("workdir_files");
+    std::fs::create_dir_all(work.join("docs")).unwrap();
+    std::fs::write(work.join("docs/a.md"), "first").unwrap();
+    std::fs::write(s.root.join("agent-monitor.local.conf"), format!("workdir = {}\n", work.display())).unwrap();
+    let o = Actor::Owner;
+    let id = add(&s, &o, "t", None);
+
+    s.add_explained(&o, id, Kind::Document, "docs/a.md", NOW).unwrap();
+    s.record_deliverable(&o, id, 0, NOW).unwrap();
+    let d = &Store::deliverables(&s.get(id).unwrap()).unwrap()[0];
+    assert!(d.check(&s.root).is_ok(), "found under the workdir");
+    std::fs::write(work.join("docs/a.md"), "second").unwrap();
+    assert!(d.check(&s.root).unwrap_err().contains("changed"), "a change under the workdir is seen");
+
+    s.add_explained(&o, id, Kind::Document, "docs/none.md", NOW).unwrap();
+    assert!(s.record_deliverable(&o, id, 1, NOW).unwrap_err().contains("none.md"), "a file in neither place is refused by name");
+}
+
+#[test]
 fn proof_run_records_output_and_exit() {
     let s = repo("proof");
     let code = fresh("proof_code");

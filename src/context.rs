@@ -95,7 +95,7 @@ pub fn with_signatures(base: String, all: &[Task], id: u32, root: &std::path::Pa
         if !["rs", "py", "ts", "js", "go"].iter().any(|e| d.value.ends_with(&format!(".{e}"))) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(root.join(&d.value)) else { continue };
+        let Ok(text) = std::fs::read_to_string(crate::deliverable::locate(root, &d.value)) else { continue };
         let sigs = signatures_of(&text);
         if sigs.is_empty() {
             continue;

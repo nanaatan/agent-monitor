@@ -516,7 +516,7 @@ impl Store {
         d.approved = d.hash.clone();
         if d.kind == Kind::Code {
             let (repo, _) = d.value.split_once('@').ok_or("code value must be repo@ref")?;
-            run_git(Path::new(repo), &["update-ref", &format!("refs/agentmon/{id}/base"), &d.hash])?;
+            run_git(&crate::deliverable::locate(&self.root, repo), &["update-ref",&format!("refs/agentmon/{id}/base"), &d.hash])?;
         }
         let line = format!("owner approved {} {} ({})", d.kind, d.value, d.hash);
         self.save_deliverables(&mut t, &ds);

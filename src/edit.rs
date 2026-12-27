@@ -114,6 +114,7 @@ pub enum Menu {
     Statuses(u32),
     Del(u32),
     DelKind(u32),
+    Stores,
 }
 
 impl Menu {
@@ -123,6 +124,7 @@ impl Menu {
             Menu::Statuses(_) => "set the status",
             Menu::Del(_) => "deliverables",
             Menu::DelKind(_) => "add a deliverable: choose its type",
+            Menu::Stores => "switch to a store",
         }
     }
 
@@ -133,6 +135,7 @@ impl Menu {
             Menu::Statuses(_) => STATUS_KEYS.iter().map(|(c, n)| (*c, if *n == "removed" { "removed (asks for a reason)".to_string() } else { n.to_string() })).collect(),
             Menu::Del(_) => vec![('a', "add a deliverable".into()), ('r', "record the picked one again".into()), ('e', "edit the picked one's value".into()), ('x', "remove the picked one".into())],
             Menu::DelKind(_) => KIND_KEYS.iter().map(|(c, k)| (*c, k.to_string())).collect(),
+            Menu::Stores => vec![],
         }
     }
 }
@@ -446,6 +449,23 @@ impl App {
         true
     }
 
+    pub(crate) fn store_list(&self) -> Vec<crate::stores::StoreRef> {
+        crate::stores::list(&crate::stores::home(&self.root))
+    }
+
+    /// The store before or after the open one, wrapping round, like tmux's previous and next session.
+    pub(crate) fn cycle_store(&mut self, by: isize) {
+        let all = self.store_list();
+        if all.len() < 2 {
+            return self.flash(false, "only one store is known; list others as store.NAME = path in agent-monitor.conf");
+        }
+        let here = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        let at = all.iter().position(|s| std::fs::canonicalize(&s.root).unwrap_or_else(|_| s.root.clone()) == here).unwrap_or(0);
+        let next = &all[(at as isize + by).rem_euclid(all.len() as isize) as usize];
+        self.flash(true, format!("opening store {}", next.name));
+        self.switch_to = Some(next.root.clone());
+    }
+
     pub(crate) fn menu_key(&mut self, k: Key, m: Menu) -> bool {
         let Key::Char(c) = k else {
             if k == Key::Esc {
@@ -486,6 +506,16 @@ impl App {
                         self.open_text(TextKind::DelEdit { id, index: self.dsel }, &cur);
                     }
                     _ => {}
+                }
+            }
+            Menu::Stores => {
+                let all = self.store_list();
+                match c.to_digit(10).and_then(|n| all.get((n as usize).checked_sub(1)?)) {
+                    Some(s) => {
+                        self.input = Input::None;
+                        self.switch_to = Some(s.root.clone());
+                    }
+                    None => {}
                 }
             }
             Menu::DelKind(id) => {
@@ -595,7 +625,7 @@ impl App {
     /// Write `git show` of a `repo@ref` code deliverable to a .diff file in the store's git folder (not the task folder); returns its path.
     pub(crate) fn code_diff(&self, value: &str) -> Result<String, String> {
         let (repo, r) = value.split_once('@').ok_or("code value must be repo@ref")?;
-        let text = crate::git::run_git(std::path::Path::new(repo), &["show", "--stat", "--patch", r])?;
+        let text = crate::git::run_git(&crate::deliverable::locate(&self.root, repo), &["show", "--stat", "--patch", r])?;
         let safe: String = r.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         let rel = crate::git::run_git(&self.root, &["rev-parse", "--git-path", &format!("agentmon-code-{safe}.diff")])?;
         let path = self.root.join(rel);

@@ -30,6 +30,8 @@ pub mod term;
 pub mod ui;
 pub mod store;
 pub mod sock;
+pub mod stores;
+pub mod export;
 pub mod task;
 pub mod tokens;
 pub mod textbuf;
