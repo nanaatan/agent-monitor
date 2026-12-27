@@ -6,3 +6,4 @@ target/
 data/
 store/
 open.log
+.claude/skills/rust-skills/
