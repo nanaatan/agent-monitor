@@ -199,6 +199,15 @@ impl Store {
         format!("{} may not {what}", actor.name())
     }
 
+    /// Title and explain the newest deliverable of a task, for deliverables the monitor makes itself (a proof run, a code snapshot),
+    /// so the input guard does not lock the task.
+    fn describe_new_deliverable(&self, actor: &Actor, id: u32, title: &str, parts: [&str; 5], now: &str) -> R<()> {
+        let n = Self::deliverables(&self.get(id)?)?.len() - 1;
+        let parts: Vec<String> = parts.iter().map(|p| p.to_string()).collect();
+        self.set_deliverable_explanation(actor, id, n, &parts, now)?; // first: the guard refuses a title on an unexplained task
+        self.set_deliverable_title(actor, id, n, title, now)
+    }
+
     /// Test helper: add a deliverable and explain it at once, so the input guard lets the test go on.
     pub fn add_explained(&self, actor: &Actor, id: u32, kind: Kind, value: &str, now: &str) -> R<()> {
         self.add_deliverable(actor, id, kind, value, now)?;
@@ -251,7 +260,8 @@ impl Store {
     /// Change one field. Any agent may edit any task.
     pub fn update(&self, actor: &Actor, id: u32, key: &str, value: &str) -> R<()> {
         let field = Field::parse(key);
-        if field.is_some_and(|f| !f.is_updatable()) {
+        // an unknown key that only looks like the deliverable field (`deliverables`) must not become a stray front-matter line
+        if field.is_some_and(|f| !f.is_updatable()) || (field.is_none() && key.starts_with("deliverable")) {
             return Err(format!("{key} is not changed with update"));
         }
         if field == Some(Field::Title) {
@@ -567,6 +577,7 @@ impl Store {
         let old = ds.get(index).ok_or("no such deliverable")?;
         let mut d = Deliverable::new(old.kind, value)?;
         d.title = old.title.clone();
+        d.explanation = old.explanation.clone(); // an edit must not lock the task; explain again if it is stale
         let _ = d.record(&self.root);
         ds[index] = d;
         self.save_deliverables(&mut t, &ds);
@@ -614,6 +625,9 @@ impl Store {
         std::fs::create_dir_all(self.root.join("proofs")).map_err(|e| e.to_string())?;
         std::fs::write(self.root.join(&rel), text).map_err(|e| e.to_string())?;
         self.add_deliverable(actor, id, Kind::Command, &rel, now)?;
+        let shown: String = cmd.chars().filter(|c| *c != '|' && !c.is_control()).take(60).collect();
+        let parts = ["The output and exit status of the proof command", "Shows the command ran and how it ended", "the exit line and the output below it", "anything the command did not print", "current"];
+        self.describe_new_deliverable(actor, id, &format!("Command output: {shown}"), parts, now)?;
         Ok(code)
     }
 
@@ -624,6 +638,7 @@ impl Store {
         if !Self::touches(actor, &t) {
             return Err(Self::deny(actor, "snapshot code for a task that is not its own"));
         }
+        Self::guard_explained(&t)?;
         let base_ref = format!("refs/agentmon/{id}/base");
         let result_ref = format!("refs/agentmon/{id}/result");
         if run_git(repo, &["rev-parse", "--verify", "-q", &base_ref]).is_err() {
@@ -637,12 +652,14 @@ impl Store {
         let value = format!("{}@{result_ref}", repo.display());
         let mut t = self.get(id)?;
         let mut ds = Self::deliverables(&t)?;
+        let mut created = false;
         match ds.iter_mut().find(|d| d.kind == Kind::Code && d.value == value) {
             Some(d) => d.record(&self.root)?,
             None => {
                 let mut d = Deliverable::new(Kind::Code, &value)?;
                 d.record(&self.root)?;
                 ds.push(d);
+                created = true;
             }
         }
         self.save_deliverables(&mut t, &ds);
@@ -651,6 +668,10 @@ impl Store {
         });
         t.add_log(now, &format!("{}: code snapshot, {files} files, {lines} lines", actor.name()));
         self.write(&t, &format!("deliverable: code snapshot for {id} by {}", actor.name()))?;
+        if created {
+            let parts = ["A snapshot commit of the working tree, kept under a ref", "Pins the exact code that was reviewed", "the changed files and lines", "files outside the repository and anything not committed to the snapshot", "current"];
+            self.describe_new_deliverable(actor, id, "Code: snapshot of the work", parts, now)?;
+        }
         Ok((files, lines, warn))
     }
 

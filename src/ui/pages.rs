@@ -163,20 +163,28 @@ fn md_rows(text: &str, max: usize) -> Vec<PRow> {
     }
     out
 }
-/// The conversation in a task's log: what you asked and what Claude answered, as (is_reply, "YYYY-MM-DD HH:MM", mode, text), oldest first.
+/// The conversation in a task's log: what you asked and what the agent answered, as (is_reply, "YYYY-MM-DD HH:MM", mode or speaker, text), oldest first.
 /// A log line is `- [time] who: head: text`; the head is `owner asked [mode] (session ...)` or `reply (session ...)`.
+/// For a reply the third part is the agent that wrote it.
 fn convo_entries(log: &[&str]) -> Vec<(bool, String, String, String)> {
     log.iter().filter_map(|l| {
         let l = l.trim_start_matches("- ").strip_prefix('[')?;
         let (ts, rest) = l.split_once("] ")?;
-        let (head, text) = rest.split_once(": ")?.1.split_once(": ")?;
+        let (who, after) = rest.split_once(": ")?;
+        let (head, text) = after.split_once(": ")?;
         let mode = head.split_once('[').and_then(|(_, m)| m.split_once(']')).map(|(m, _)| m.to_string()).unwrap_or_default();
         match (head.starts_with("owner asked ["), head.starts_with("reply")) {
             (true, _) => Some((false, ts.to_string(), mode, text.to_string())),
-            (_, true) => Some((true, ts.to_string(), String::new(), text.to_string())),
+            (_, true) => Some((true, ts.to_string(), speaker(who), text.to_string())),
             _ => None,
         }
     }).collect()
+}
+
+/// The name an agent is shown under in a conversation: the log actor with a capital first letter.
+fn speaker(who: &str) -> String {
+    let mut chars = who.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_else(|| "Agent".to_string())
 }
 
 /// Text broken at spaces to at most `room` characters a line; a word longer than a line is cut.
@@ -533,8 +541,8 @@ impl App {
                     let convo = convo_entries(&log);
                     if !convo.is_empty() {
                         // wrapped to the tile, capped at CONVO_MAX lines: the oldest lines drop off the top, the newest stay at the bottom
-                        let mut rows: Vec<PRow> = convo.iter().flat_map(|(reply, ts, _, text)| {
-                            let who = if *reply { "Claude" } else { "You" };
+                        let mut rows: Vec<PRow> = convo.iter().flat_map(|(reply, ts, name, text)| {
+                            let who = if *reply { name.as_str() } else { "You" };
                             wrap_words(&format!("{who} {}: {text}", &ts[ts.len().saturating_sub(5)..]), room).into_iter().map(|s| colored_row(if *reply { Col::Ok } else { Col::Accent }, s)).collect::<Vec<_>>()
                         }).collect();
                         if rows.len() > CONVO_MAX {
@@ -1072,7 +1080,7 @@ impl App {
                 // each message: a header with who and when, the text indented under it, a blank line before the next
                 let log = tree::find(&self.tasks, id).map(|t| t.log_lines()).unwrap_or_default();
                 let lines: Vec<String> = convo_entries(&log).iter().flat_map(|(reply, ts, mode, text)| {
-                    let head = if *reply { format!("Claude · {ts}") } else { format!("You · {ts} · {mode}") };
+                    let head = if *reply { format!("{mode} · {ts}") } else { format!("You · {ts} · {mode}") };
                     let mut v = vec![head];
                     v.extend(wrap_words(text, room.saturating_sub(2)).into_iter().map(|s| format!("  {s}")));
                     v.push(String::new());

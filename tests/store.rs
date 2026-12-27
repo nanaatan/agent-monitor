@@ -264,6 +264,34 @@ fn diff_over_review_limit_warns_and_does_not_block() {
 }
 
 #[test]
+fn deliverables_the_monitor_makes_or_edits_do_not_lock_the_task() {
+    use agent_monitor::deliverable::Kind;
+    let s = repo("no_lock");
+    let code = fresh("no_lock_code");
+    run_git(&code, &["init", "-q", "-b", "main"]).unwrap();
+    std::fs::write(code.join("f"), "x").unwrap();
+    run_git(&code, &["add", "."]).unwrap();
+    run_git(&code, &["commit", "-q", "-m", "c"]).unwrap();
+    let o = Actor::Owner;
+    let id = add(&s, &o, "t", None);
+
+    s.proof_run(&o, id, &code, "echo hi", NOW).unwrap();
+    s.update(&o, id, "title", "renamed").unwrap();
+    assert!(Store::deliverables(&s.get(id).unwrap()).unwrap()[0].title.starts_with("Command output: echo hi"));
+
+    std::fs::write(s.root.join("a.md"), "a").unwrap();
+    std::fs::write(s.root.join("b.md"), "b").unwrap();
+    s.add_explained(&o, id, Kind::Document, "a.md", NOW).unwrap();
+    s.edit_deliverable(&o, id, 1, "b.md", NOW).unwrap();
+    s.update(&o, id, "title", "again").unwrap();
+
+    assert!(s.update(&o, id, "deliverables", "x").unwrap_err().contains("not changed with update"));
+    std::fs::write(code.join("g"), "y").unwrap();
+    s.snapshot_code(&o, id, &code, NOW).unwrap();
+    s.update(&o, id, "title", "after the snapshot").unwrap();
+}
+
+#[test]
 fn proof_run_records_output_and_exit() {
     let s = repo("proof");
     let code = fresh("proof_code");
