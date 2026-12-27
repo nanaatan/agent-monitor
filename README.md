@@ -71,6 +71,24 @@ AGENT_MONITOR_STORE=/path/to/store target/release/agent-monitor
 
 `agent-monitor.conf` in the store folder sets the agents the prompt line can start, the openers and the jump command; the demo store shows the format. Start a real agent by adding one line, for example `agent.claude = claude -p "$AGENT_MONITOR_PROMPT"`.
 
+## Share a store with someone else
+
+A store is a git folder, so two people share it through any git remote. Use a private repository: the tasks, logs and notes live in it.
+
+1. One person adds the remote and pushes: `git -C /path/to/store remote add origin <url>`, then `agent-monitor sync`.
+2. The other clones it: `git clone <url> /path/to/store`, then sets `AGENT_MONITOR_STORE` to that folder.
+3. Take turns. Run `agent-monitor sync` before you start writing and again when you finish. `sync` pulls fast-forward only and then pushes; it never merges.
+
+If both of you write before syncing, the second `sync` is refused ("not possible to fast-forward") and writes stop. Task numbers can collide in that case, so keep the remote's version and add your change again:
+
+```
+git -C /path/to/store fetch origin
+git -C /path/to/store reset --hard origin/main
+agent-monitor sync
+```
+
+Tested with two clones of one store on Arch Linux, through a bare repository.
+
 ## Make blocked agents visible (the spike)
 
 A permission wait is not written into the agent's transcript, so the queue needs the Claude Code hooks:
