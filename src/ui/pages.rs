@@ -321,7 +321,7 @@ impl App {
             (Some(b), None) => format!("{b}, no forecast"),
             (None, _) => "none yet (`mon baseline` stamps the forecast once)".into(),
         };
-        let cells = vec![
+        let mut cells = vec![
             ("status", tk.status().map(|s| s.as_str()).unwrap_or("?").to_string()),
             ("who", field("who")),
             ("priority", field("priority")),
@@ -334,6 +334,10 @@ impl App {
             ("after", if after.is_empty() { "-".into() } else { after.join("; ") }),
             ("baseline", baseline),
         ];
+        // pic is optional: the row exists only when somebody is written down
+        if let Some(pic) = tk.get(Field::Pic.as_str()).filter(|p| !p.is_empty()) {
+            cells.insert(2, ("pic", pic.to_string()));
+        }
         Some((tk.title().to_string(), cells))
     }
 

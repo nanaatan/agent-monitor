@@ -11,7 +11,7 @@ crate::word_enum!(
         Id => "id", Title => "title", Status => "status", Priority => "priority", Tags => "tags", Deadline => "deadline",
         Scheduled => "scheduled", Effort => "effort", Repeat => "repeat", Parent => "parent", After => "after", Who => "who",
         By => "by", Created => "created", Closed => "closed", Dir => "dir", Chain => "chain", Baseline => "baseline",
-        Deliverable => "deliverable", Summary => "summary",
+        Deliverable => "deliverable", Summary => "summary", Pic => "pic",
     }
 );
 

@@ -53,7 +53,7 @@ Keys (press `?` in the program for the full list):
 | `:` | prompt line: `Tab` switches ask and act, `Enter` starts a fresh session with the leaf's context |
 | `R` | renew: a new session from a fresh context |
 | `+` `X` `p` `o` | add a child task, remove with a reason, run a proof command, open a deliverable |
-| `/` | search; chips `status:` `who:` `tag:` `id:N` or `#N` (exactly that task) `under:N` (that task and all below it) `blocked` |
+| `/` | search; chips `status:` `who:` `pic:NAME` (the person in charge) `tag:` `id:N` or `#N` (exactly that task) `under:N` (that task and all below it) `blocked` |
 | `m` `H` | focus pane size, show or hide done tasks |
 | `q` | quit |
 

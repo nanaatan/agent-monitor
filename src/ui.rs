@@ -9,7 +9,7 @@ use crate::panels;
 use crate::queue::{self, Item, Session, ACT, CTX_LIMIT, WARN};
 use crate::status::Status;
 use crate::store::{Actor, Loader, Store};
-use crate::task::Task;
+use crate::task::{Field, Task};
 use crate::tree;
 use crate::util::{minutes, now_utc};
 use std::collections::HashSet;
@@ -57,7 +57,7 @@ pub const KEYS: &[(char, &str, &str, &str)] = &[
     ('t', "Space h l", "fold: Space toggles, l opens, h closes (h on a closed task goes up)", "fold"),
     ('u', "+", "add a child task (title, who, effort, deadline)", "add"),
     ('u', "#", "add a root task", "root"),
-    ('u', "/", "search; chips status: who: tag: id:N or #N (exactly that task) under:N (that task and everything below) blocked; Enter browses, task keys act on a result", "search"),
+    ('u', "/", "search; chips status: who: pic: tag: id:N or #N (exactly that task) under:N (that task and everything below) blocked; Enter browses, task keys act on a result", "search"),
     ('u', "H", "show or hide done tasks", "done tasks"),
     ('u', "f", "filter the tree by status, one status at a time (todo, next, doing, review, wait, done, off)", "filter"),
     ('a', "g then s h e d c p a i k", "jump to a page: sessions, hosts, events, schedule, config, provenance, proposed, the selected indicator, the selected task; g g goes to the top", "jump"),
@@ -298,13 +298,14 @@ const UPDATED: &str = "@updated";
 enum Chip {
     Status,
     Who,
+    Pic,
     Tag,
     Id,
     Under,
     Blocked,
 }
 
-const CHIPS: [(&str, Chip); 7] = [("status:", Chip::Status), ("who:", Chip::Who), ("tag:", Chip::Tag), ("id:", Chip::Id), ("#", Chip::Id), ("under:", Chip::Under), ("blocked", Chip::Blocked)];
+const CHIPS: [(&str, Chip); 8] = [("status:", Chip::Status), ("who:", Chip::Who), ("pic:", Chip::Pic), ("tag:", Chip::Tag), ("id:", Chip::Id), ("#", Chip::Id), ("under:", Chip::Under), ("blocked", Chip::Blocked)];
 
 impl Chip {
     /// The chip a lowercase word spells and its value, or `None` for free text. `blocked` takes no value. A leading `@` is allowed (`@id:245`).
@@ -658,6 +659,7 @@ impl App {
             let ok = match Chip::parse(&w) {
                 Some((Chip::Status, v)) => t.status().map(|s| s.display() == v || s.as_str() == v).unwrap_or(false),
                 Some((Chip::Who, v)) => crate::task::Who::parse(v).is_some_and(|w| t.who() == Some(w)),
+                Some((Chip::Pic, v)) => t.get(Field::Pic.as_str()).is_some_and(|p| p.to_lowercase() == v),
                 Some((Chip::Tag, v)) => t.tags().contains(&v),
                 // exactly this task, not every task whose text mentions the number
                 Some((Chip::Id, v)) => v.parse() == Ok(t.id()),
@@ -2947,6 +2949,18 @@ mod tests {
         assert!(head < tiles, "the tiles sit under the task header: {all}");
         assert!(all.contains("attach") && all.contains("waits for 2"), "{all}");
         assert!(all.contains("Next: attach a deliverable") && all.contains("TASK HEALTH"), "{all}");
+    }
+
+    #[test]
+    fn the_pic_chip_filters_by_the_person_in_charge_and_the_header_shows_it_only_when_set() {
+        let mut a = app(false, false);
+        a.tasks = vec![task(1, "", "todo", "human", ""), task(2, "", "todo", "human", ""), task(3, "", "todo", "human", "")];
+        a.tasks[0].set(Field::Pic.as_str(), "Sam");
+        a.tasks[1].set(Field::Pic.as_str(), "Alex");
+        let hits = |q: &str| -> Vec<u32> { a.tasks.iter().filter(|x| a.matches(x, q)).map(|x| x.id()).collect() };
+        assert_eq!((hits("pic:sam"), hits("pic:alex"), hits("pic:nobody")), (vec![1], vec![2], vec![]), "the name matches in any case");
+        let shown = |id: u32| a.task_rows(id).iter().any(|r| r.text.starts_with("pic "));
+        assert_eq!((shown(1), shown(3)), (true, false), "a task with nobody in charge has no pic row");
     }
 
     #[test]

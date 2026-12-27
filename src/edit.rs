@@ -9,7 +9,7 @@ use crate::tree;
 use crate::ui::{App, Input, Key, Page, View};
 use std::path::PathBuf;
 
-pub const FIELD_KEYS: [(char, Field); 9] = [('t', Field::Title), ('d', Field::Deadline), ('e', Field::Effort), ('p', Field::Priority), ('g', Field::Tags), ('w', Field::Who), ('a', Field::After), ('r', Field::Parent), ('s', Field::Scheduled)];
+pub const FIELD_KEYS: [(char, Field); 10] = [('t', Field::Title), ('d', Field::Deadline), ('e', Field::Effort), ('p', Field::Priority), ('g', Field::Tags), ('w', Field::Who), ('a', Field::After), ('r', Field::Parent), ('s', Field::Scheduled), ('i', Field::Pic)];
 pub const STATUS_KEYS: [(char, &str); 7] = [('t', "todo"), ('n', "next"), ('g', "doing"), ('r', "review"), ('w', "wait"), ('d', "done"), ('x', "removed")];
 pub const KIND_KEYS: [(char, Kind); 9] = [('d', Kind::Document), ('i', Kind::Image), ('c', Kind::Code), ('p', Kind::Program), ('m', Kind::Command), ('a', Kind::Data), ('l', Kind::Link), ('r', Kind::Recording), ('s', Kind::Decision)];
 
