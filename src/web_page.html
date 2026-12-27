@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentmon</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.45 system-ui, sans-serif; margin: 0 auto; padding: 12px; max-width: 40rem; }
+  h1 { font-size: 1.1rem; margin: 0 0 8px; }
+  h2 { font-size: 1rem; margin: 20px 0 6px; border-bottom: 1px solid; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 6px 0; border-bottom: 1px solid rgba(128, 128, 128, .3); overflow-wrap: anywhere; }
+  .tag { display: inline-block; min-width: 4.5em; padding: 0 6px; margin-right: 6px; border: 1px solid; border-radius: 4px; font-size: .85rem; text-align: center; }
+  .act { font-weight: bold; }
+  .closed { opacity: .65; text-decoration: line-through; }
+  #state { font-size: .85rem; opacity: .8; }
+</style>
+<h1>agentmon <span id="state">loading</span></h1>
+<h2>Needs you</h2><ul id="queue"></ul>
+<h2>Health</h2><ul id="slo"></ul>
+<h2>Tasks</h2><ul id="tasks"></ul>
+<script>
+  // Text only: every value goes in through textContent, so a task title with markup is shown, never run.
+  const q = new URLSearchParams(location.search), tok = q.has("token") ? "?token=" + encodeURIComponent(q.get("token")) : "";
+  const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+  const row = (parts) => { const li = document.createElement("li"); parts.forEach(p => li.append(p)); return li; };
+  const fill = (id, items) => { const ul = document.getElementById(id); ul.replaceChildren(...(items.length ? items : [row([el("span", "none")])])); };
+  async function load() {
+    const state = document.getElementById("state");
+    try {
+      const res = await fetch("/rows" + tok, { cache: "no-store" });
+      if (!res.ok) throw new Error(res.status + " " + await res.text());
+      const rows = (await res.text()).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+      const of = t => rows.filter(r => r.t === t);
+      fill("queue", of("queue").map(r => row([el("span", r.kind, "tag" + (r.sev >= 3 ? " act" : "")), el("span", r.title + " | " + r.evidence)])));
+      fill("slo", of("slo").map(r => row([el("span", r.verdict, "tag" + (r.verdict === "act" ? " act" : "")), el("span", r.name + ", budget left " + r.left + " of " + r.budget)])));
+      fill("tasks", of("task").slice(0, 300).map(r => {
+        const li = row([el("span", r.status, "tag"), el("span", r.title)]);
+        li.style.paddingLeft = Math.min(r.depth, 6) * 14 + "px";
+        if (r.status === "done" || r.status === "cancelled") li.className = "closed";
+        return li;
+      }));
+      state.textContent = "seq " + (rows[0] ? rows[0].seq : "?") + ", " + of("task").length + " tasks, read-only";
+    } catch (e) { state.textContent = "cannot load: " + e.message; }
+  }
+  load(); setInterval(load, 10000);
+</script>

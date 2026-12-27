@@ -1,0 +1,8 @@
+.devenv/
+.devenv.flake.nix
+.cargo/
+target/
+.direnv/
+data/
+store/
+open.log

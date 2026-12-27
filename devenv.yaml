@@ -1,0 +1,4 @@
+# nixpkgs input for devenv.
+inputs:
+  nixpkgs:
+    url: github:NixOS/nixpkgs/nixpkgs-unstable

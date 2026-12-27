@@ -1,0 +1,94 @@
+# agent-monitor
+
+Task and agent monitoring screen, plus the task command. Tasks are plain files in a git folder; agents write to them through one command and a person reviews on the screen.
+
+## Install (Linux)
+
+Needed: a Rust toolchain (`rustc` and `cargo`, with a C linker such as gcc, which most distribution Rust packages bring in), `git`, and `ssh-keygen` from OpenSSH. The program has no crate dependencies, so building downloads nothing. Tested on Arch Linux and NixOS.
+
+Optional:
+- `typst`, or `latexmk` with the `xcolor` and `ulem` LaTeX packages, for the changes view of document deliverables.
+- `jq`, for `scripts/hooks.sh`.
+- `xdg-open`, or your own opener (see `agent-monitor.conf` below), to open deliverables.
+- `vim`, `nvim` or `emacs`, for the editor clients in `editor/`.
+
+```
+git clone <url of this repository> agent-monitor
+cd agent-monitor
+cargo build --release
+```
+
+The program is `target/release/agent-monitor`. `./mon` builds the debug program when the source changed and runs it on the store in `./store` (or `$AGENT_MONITOR_STORE`).
+
+A store is a git folder. Make one and add a first task:
+
+```
+git init -q -b main ~/agent-store
+export AGENT_MONITOR_STORE=~/agent-store
+target/release/agent-monitor add "First task" --who human --root --brief "what it is and why"
+target/release/agent-monitor
+```
+
+## Try it by hand
+
+`bash scripts/demo.sh` builds the program and opens it on a small demo store in `data/demo` (delete that folder to start over). The step by step flow, with what you should see, is in `DEMO.md`. With Nix, `devenv shell try` does the same.
+
+`scripts/dummy-store.sh` makes a bigger made-up store (chains, a handover, a review, deliverables, sessions waiting) in a new folder:
+
+```
+scripts/dummy-store.sh target/release/agent-monitor ~/agent-demo
+AGENT_MONITOR_STORE=~/agent-demo target/release/agent-monitor
+```
+
+Keys (press `?` in the program for the full list):
+
+| Key | Does |
+|---|---|
+| `n` `t` | Now view (the needs-you queue and sessions), Tasks view |
+| `j` `k`, arrows, mouse wheel | move |
+| `Enter` | Now: why this row is here. Tasks: focus pane (medium and narrow terminals) |
+| `c` | Now: the cause behind a row |
+| `x` `r` `w` `d` | doing, review, wait, done (done is refused until every deliverable is valid and approved) |
+| `[` `]` `a` | pick a deliverable, approve it (the prompt names it and its hash) |
+| `:` | prompt line: `Tab` switches ask and act, `Enter` starts a fresh session with the leaf's context |
+| `R` | renew: a new session from a fresh context |
+| `+` `X` `p` `o` | add a child task, remove with a reason, run a proof command, open a deliverable |
+| `/` | search; chips `status:` `who:` `tag:` `id:N` or `#N` (exactly that task) `under:N` (that task and all below it) `blocked` |
+| `m` `H` | focus pane size, show or hide done tasks |
+| `q` | quit |
+
+`NO_COLOR=1` turns colour off; every state still has a glyph and a word. Times are UTC.
+
+## Use it on a real store
+
+Any git repository with `tasks/NNNN.md` files works, for example the store that `scripts/dummy-store.sh` makes:
+
+```
+AGENT_MONITOR_STORE=/path/to/store target/release/agent-monitor
+```
+
+`agent-monitor` with no arguments opens the screen; with arguments it is the task command (`list`, `tree`, `show`, `add`, `status`, `deliverable`, `proof-run`, `context`, `sync`, `check`, `queue`, `sessions`, `--json` on the reading ones). Changes are commits in the store.
+
+`agent-monitor.conf` in the store folder sets the agents the prompt line can start, the openers and the jump command; the demo store shows the format. Start a real agent by adding one line, for example `agent.claude = claude -p "$AGENT_MONITOR_PROMPT"`.
+
+## Make blocked agents visible (the spike)
+
+A permission wait is not written into the agent's transcript, so the queue needs the Claude Code hooks:
+
+```
+AGENT_MONITOR_STORE=/path/to/store target/release/agent-monitor hook-config
+```
+
+prints a settings block; merge it into the Claude Code settings. After that a permission prompt shows as BLOCKED with the command it asked. This has not yet been seen in a real session: the first real wait closes the spike.
+
+## Colours
+
+The screen names colours by role: `primary`, `dim`, `ok`, `warn`, `bad`, `accent`, `active`, `review`. With no file each role is the terminal's own ANSI colour. To set them, write `role = value` lines (`#` plus six hex digits, or a 256-colour number) to `$AGENT_MONITOR_COLORS`, else `$XDG_CONFIG_HOME/agent-monitor/colors`, else `~/.config/agent-monitor/colors`. A role left out keeps its default; a bad line is shown on start and ignored. The per-task tints of the schedule are data, not roles.
+
+## Tests
+
+`cargo test` runs the whole suite; it fetches two dev crates from crates.io, and the document tests need `typst` and `latexmk` (see Install). `cargo clippy --all-targets`. With Nix: `devenv shell -- cargo test`.
+
+## Licence and credits
+
+MIT, see `LICENSE`. `.claude/skills/rust-skills` is a copy of the open-source [rust-skills](https://github.com/leonardomso/rust-skills) (MIT, by leonardomso) with its own `LICENSE`. `.claude/skills/rust-rules` adds this project's Rust rules on top of it. `.agents/skills` is a symlink to `.claude/skills`, so Claude Code and other agents read the same skills.

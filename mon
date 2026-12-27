@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Opens the agent monitor on the real store: ./mon          (the screen)
+#                                            ./mon tree     (any task command)
+# Works from any folder; rebuilds first when the source is newer than the program.
+# With devenv installed it uses the devenv build; without it, plain cargo and ./target.
+set -euo pipefail
+root="$(dirname "$(readlink -f "$0")")"
+export AGENT_MONITOR_STORE="${AGENT_MONITOR_STORE:-$root/store}"
+if command -v devenv >/dev/null 2>&1 && [ -f "$root/devenv.nix" ]; then
+  exe="$root/.devenv/state/target/debug/agent-monitor"
+  build=(devenv shell -- cargo build -q)
+else
+  exe="${CARGO_TARGET_DIR:-$root/target}/debug/agent-monitor"
+  build=(cargo build -q)
+fi
+if [ ! -x "$exe" ] || [ -n "$(find "$root/src" -name '*.rs' -newer "$exe" -print -quit)" ]; then
+  echo "building..." >&2
+  (cd "$root" && "${build[@]}")
+fi
+exec "$exe" "$@"

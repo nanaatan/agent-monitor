@@ -1,0 +1,11 @@
+[package]
+name = "agent-monitor"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+
+[dev-dependencies]
+# tests/source_rules.rs reads the Rust syntax tree with syn (approved proposal, 2026-12-27)
+proc-macro2 = { version = "1", features = ["span-locations"] } # line numbers in findings
+syn = { version = "2", features = ["full", "visit"] }
