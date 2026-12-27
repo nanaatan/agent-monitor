@@ -2128,7 +2128,7 @@ impl App {
         };
         let key = if d.kind == crate::deliverable::Kind::Code { path.as_str() } else { d.value.as_str() };
         let Some(cmd) = self.cfg.opener(key).map(String::from) else {
-            return self.flash(false, format!("no opener for {key}: add `open.{} = command` to agent-monitor.conf", key.rsplit_once('.').map_or("EXT", |x| x.1)));
+            return self.flash(false, format!("no opener for {key}: add `open.{} = command` to ~/.config/agent-monitor/agent-monitor.conf (all stores) or to this store's agent-monitor.conf", key.rsplit_once('.').map_or("EXT", |x| x.1)));
         };
         let opener_log = self.root.join("open.log");
         let child = launch::spawn_opener_logging_stderr(&cmd, &path, &opener_log);

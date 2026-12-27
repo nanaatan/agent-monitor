@@ -71,6 +71,29 @@ AGENT_MONITOR_STORE=/path/to/store target/release/agent-monitor
 
 `agent-monitor.conf` in the store folder sets the agents the prompt line can start, the openers and the jump command; the demo store shows the format. Start a real agent by adding one line, for example `agent.claude = claude -p "$AGENT_MONITOR_PROMPT"`.
 
+## Settings: user, store and local files
+
+Settings are read from three files, each after the one before it, so the later file wins for a single value (`label`, `workdir`) and for any name it repeats (`open.pdf`, `agent.claude`, `store.team`); everything it does not repeat is kept.
+
+| Layer | File | Holds | In git |
+|---|---|---|---|
+| user, every store on this machine | `~/.config/agent-monitor/agent-monitor.conf` (`$XDG_CONFIG_HOME` is honoured; `$AGENT_MONITOR_CONFIG` names another file, empty means none) | openers, agents, key bindings, the list of stores | no, it is outside every store |
+| store, shared | `agent-monitor.conf` in the store folder | what the people sharing the store agree on (build commands, `store_name`) | yes |
+| local, this machine and this store | `agent-monitor.local.conf` in the store folder | `workdir`, your own overrides | no: add it to the store's `.gitignore` |
+
+To set it up, create the user file once and put your openers there, so every store opens documents the same way:
+
+```
+mkdir -p ~/.config/agent-monitor
+cat > ~/.config/agent-monitor/agent-monitor.conf <<'EOF'
+open.pdf = okular
+open.md = xdg-open
+agent.claude = claude -p "$AGENT_MONITOR_PROMPT"
+EOF
+```
+
+A store you share needs no openers of its own: the people who clone it use their own user file. `agent-monitor` says "no opener for ..." when none of the three files has one for that file type.
+
 ## Share a store with someone else
 
 A store is a git folder, so two people share it through any git remote. Use a private repository: the tasks, logs and notes live in it.
