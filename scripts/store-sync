@@ -20,8 +20,13 @@ once() {
     if [ -n "$(git ls-remote --heads "$remote" "$branch")" ]; then
       if ! out=$(git pull --rebase --autostash -q "$remote" "$branch" 2>&1); then
         git rebase --abort >/dev/null 2>&1
-        printf '%s\n' "$out" >"$marker"
-        echo "sync failed, writes stopped: $out" >&2
+        # only a real conflict stops writes; a busy working tree or a dropped connection retries
+        if printf '%s' "$out" | grep -q CONFLICT; then
+          printf '%s\n' "$out" >"$marker"
+          echo "sync failed, writes stopped: $out" >&2
+        else
+          echo "pull failed, will retry: $out" >&2
+        fi
         return 1
       fi
     fi
