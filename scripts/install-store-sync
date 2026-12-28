@@ -1,0 +1,17 @@
+#!/bin/sh
+# Makes every commit in a store start a background sync with its remote (see store-sync).
+# The hook lives in the store's own .git, so it runs whoever makes the commit: mon, an agent or by hand.
+# usage: install-store-sync STORE_DIR
+set -eu
+dir=${1:?usage: install-store-sync STORE_DIR}
+here=$(dirname "$(readlink -f "$0")")
+hook=$(git -C "$dir" rev-parse --git-path hooks/post-commit)
+case $hook in /*) ;; *) hook=$dir/$hook ;; esac
+cat >"$hook" <<EOF
+#!/bin/sh
+# installed by install-store-sync
+log=\$(git rev-parse --git-path agentmon-sync.log)
+nohup "$here/store-sync" "\$(git rev-parse --show-toplevel)" >>"\$log" 2>&1 &
+EOF
+chmod +x "$hook"
+echo "installed $hook"

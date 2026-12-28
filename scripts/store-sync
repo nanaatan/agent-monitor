@@ -1,0 +1,42 @@
+#!/bin/sh
+# Brings a store in line with its remote: pull with rebase so two people's commits stay in one line, then push.
+# A conflict is aborted and leaves the marker mon already honours, so writes stop until it is fixed by hand.
+# A missing network is not an error: the next run does the work.
+# usage: store-sync STORE_DIR            one sync
+#        store-sync STORE_DIR loop SECS  sync again every SECS seconds
+set -u
+dir=${1:?usage: store-sync STORE_DIR [loop SECONDS]}
+cd "$dir" || exit 1
+
+once() {
+  branch=$(git symbolic-ref --short HEAD) || return 1
+  remote=$(git config agentmon.remote || echo origin)
+  marker=$(git rev-parse --git-path agentmon-sync-failed)
+  exec 9>"$(git rev-parse --git-path agentmon-sync.lock)"
+  flock -n 9 || return 0 # another sync is running
+  git ls-remote --heads "$remote" >/dev/null 2>&1 || { echo "remote unreachable, will retry" >&2; return 0; }
+  # the other person may push between our pull and our push, so a rejected push pulls again
+  for _ in 1 2 3; do
+    if [ -n "$(git ls-remote --heads "$remote" "$branch")" ]; then
+      if ! out=$(git pull --rebase --autostash -q "$remote" "$branch" 2>&1); then
+        git rebase --abort >/dev/null 2>&1
+        printf '%s\n' "$out" >"$marker"
+        echo "sync failed, writes stopped: $out" >&2
+        return 1
+      fi
+    fi
+    rm -f "$marker"
+    git push -q "$remote" "$branch" 2>/dev/null && return 0
+  done
+  echo "push still rejected after 3 tries, will retry" >&2
+  return 1
+}
+
+if [ "${2:-}" = loop ]; then
+  while true; do
+    once
+    sleep "${3:?loop needs seconds}"
+  done
+else
+  once
+fi
