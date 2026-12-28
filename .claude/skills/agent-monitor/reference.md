@@ -157,6 +157,10 @@ Use the smallest command that answers the question. Reading the whole tree costs
 
 `check` (store consistency, warnings such as a leaf with no deliverable), `history ID`, `undo`, `sync`, `baseline` (stamp the forecast finish once), `sign` and `verify` (deliverable signatures, `sign ... seen-by` is owner only), `versions FILE` and `changes FILE N` (typst file history), `lineage SESSION|MODEL|PROVIDER`, `tokens`, `ask ID ask|act|discuss TEXT` (the owner's message to a session), `queue`, `sessions`, `emit` and `hook-config` (the Claude Code hook that feeds the monitor), `spike`, `web`. Old `chain add` and `chain list` records are no longer used by the chain page.
 
+## A store two people edit
+
+`scripts/install-store-sync STORE_DIR` puts a post-commit hook in the store's `.git`, so every commit, by `mon`, an agent or a person, starts `scripts/store-sync` in the background: pull with rebase, then push, retried when the other side pushed in between. A conflict is aborted, the committer's own work stays, and the marker `agentmon-sync-failed` stops further writes until it is fixed by hand. No network is not an error; the next commit or `store-sync STORE_DIR loop SECONDS` picks it up. Do not run `git push` by hand in such a store, and do not delete the hook. Test: `sh tests/store-sync.sh`.
+
 ## Honesty
 
 - Mark what you checked and what you did not. "Built and tested" means you ran the tests and saw them pass. "Not tried by eye" is a valid and useful note.
