@@ -5,6 +5,16 @@
 # With devenv installed it uses the devenv build; without it, plain cargo and ./target.
 set -euo pipefail
 root="$(dirname "$(readlink -f "$0")")"
+_caller_store="${AGENT_MONITOR_STORE-}"
+_caller_workdir="${AGENT_MONITOR_WORKDIR-}"
+if [ -f "$root/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$root/.env"
+  set +a
+fi
+[ -n "$_caller_store" ] && AGENT_MONITOR_STORE="$_caller_store"
+[ -n "$_caller_workdir" ] && AGENT_MONITOR_WORKDIR="$_caller_workdir"
 export AGENT_MONITOR_STORE="${AGENT_MONITOR_STORE:-$root/store}"
 if command -v devenv >/dev/null 2>&1 && [ -f "$root/devenv.nix" ]; then
   exe="$root/.devenv/state/target/debug/agent-monitor"
