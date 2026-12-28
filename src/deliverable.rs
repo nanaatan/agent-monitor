@@ -21,6 +21,10 @@ fn workdir_of(root: &Path) -> Option<PathBuf> {
 /// Where a deliverable value is on this machine: an absolute value as it is; a relative one inside the store when the file is there
 /// (a proof run), else under the store's `workdir`, which each machine sets for itself.
 pub fn locate(root: &Path, value: &str) -> PathBuf {
+    // a link is an address, not a file: putting the workdir in front of it breaks it
+    if value.contains("://") {
+        return PathBuf::from(value);
+    }
     let in_store = root.join(value);
     match workdir_of(root) {
         Some(dir) if !in_store.exists() => dir.join(value),
@@ -358,6 +362,17 @@ mod tests {
         let mut e = five();
         e[4] = "old".into();
         assert!(check_explanation(&e).unwrap_err().starts_with("status starts with"));
+    }
+
+    #[test]
+    fn a_link_is_never_put_under_the_workdir() {
+        let dir = std::env::temp_dir().join("agentmon-locate-link");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agent-monitor.local.conf"), "workdir = /srv/work\n").unwrap();
+        let link = "https://example.org/a/b";
+        assert_eq!(locate(&dir, link), PathBuf::from(link), "the address is kept as it is");
+        assert_eq!(locate(&dir, "docs/a.md"), PathBuf::from("/srv/work/docs/a.md"), "a file still goes under the workdir");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
